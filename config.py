@@ -34,6 +34,7 @@ _DEFAULT_RECALL_ARM_WEIGHTS: dict[str, float] = {
     "fts": 0.5,
     "summary": 1.0,
     "chunk": 1.0,
+    "service": 1.0,
 }
 
 
@@ -381,6 +382,12 @@ ENV_FIELD_SPECS: tuple[_EnvFieldSpec, ...] = (
     _EnvFieldSpec("database_path", "LCM_DATABASE_PATH", str),
     _EnvFieldSpec("embeddings_enabled", "LCM_EMBEDDINGS_ENABLED", bool),
     _EnvFieldSpec("rerank_enabled", "LCM_RERANK_ENABLED", bool),
+    _EnvFieldSpec("rerank_provider", "LCM_RERANK_PROVIDER", str),
+    _EnvFieldSpec("rerank_window", "LCM_RERANK_WINDOW", int),
+    _EnvFieldSpec("rerank_timeout_s", "LCM_RERANK_TIMEOUT_S", float),
+    _EnvFieldSpec("proactive_recall_rerank", "LCM_PROACTIVE_RECALL_RERANK", bool),
+    _EnvFieldSpec("recall_service_socket", "LCM_RECALL_SERVICE_SOCKET", str),
+    _EnvFieldSpec("recall_service_timeout_s", "LCM_RECALL_SERVICE_TIMEOUT_S", float),
     _EnvFieldSpec("recall_scan_rows", "LCM_RECALL_SCAN_ROWS", int),
     _EnvFieldSpec("recall_scan_max_rows", "LCM_RECALL_SCAN_MAX_ROWS", int),
     _EnvFieldSpec("recall_scan_budget_s", "LCM_RECALL_SCAN_BUDGET_S", float),
@@ -621,6 +628,29 @@ class LCMConfig:
     # fused candidates). Default-off: recall ships value on RRF order alone, and
     # rerank is one extra billable API call the operator opts into.
     rerank_enabled: bool = False
+    # Which reranker reorders the window: "voyage" (rerank-2.5-lite through the
+    # voyage embedding provider) or "llm" (the Hermes auxiliary client, task
+    # "lcm_rerank": choose the model with auxiliary.lcm_rerank.provider/model in
+    # config.yaml, so the reranker changes without a code change).
+    rerank_provider: str = "voyage"
+    # Candidates the reranker sees (0 = min(50, limit * 4)). An LLM reranker reads
+    # every snippet, so keep this small for it.
+    rerank_window: int = 0
+    # Own budget for the LLM rerank call, separate from recall_query_timeout_s; a
+    # timeout keeps the fused order.
+    rerank_timeout_s: float = 20.0
+    # Rerank proactive recall too. Off by default: it would add one model call to
+    # every user turn.
+    proactive_recall_rerank: bool = False
+    # -- External retrieval service (default-off) ---
+    # Unix socket of a local service that keeps a derived hybrid index (keywords
+    # with CJK unigram+bigram terms, plus dense vectors) over this database and
+    # answers GET /lcm_search?db=<lcm.db path>&q=<query>&limit=<n> with
+    # {"hits": [{"store_id", "char_start", "char_end", "score", ...}]}. lcm_recall
+    # fuses it as the "service" arm and hydrates every hit from this database, so
+    # the service never decides content. Down or slow => the arm is skipped.
+    recall_service_socket: str = ""
+    recall_service_timeout_s: float = 3.0
     embedding_bounded_scan_rows: int = 2_000
     # Vector storage dtype for NEWLY-registered embedding profiles: float32
     # (default; a stock install keeps summary vectors byte-identical) or int8

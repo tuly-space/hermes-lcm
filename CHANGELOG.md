@@ -4,7 +4,16 @@ This repo also publishes GitHub Releases. This file is the repo-root release sur
 
 ## Unreleased
 
-No additional changes yet.
+- `lcm_recall` can fuse a fourth `service` arm from a local retrieval service
+  (`LCM_RECALL_SERVICE_SOCKET`): the service proposes `(store_id, span)`
+  candidates from its own derived index, and LCM hydrates them from its own
+  database. When the service answers a query the FTS index cannot tokenize
+  (CJK), the full LIKE scan is skipped. Proactive recall also runs with only
+  the service configured. Default off.
+- The rerank stage can use an LLM through the Hermes auxiliary client
+  (`LCM_RERANK_PROVIDER=llm`, task `lcm_rerank`, model chosen in
+  `auxiliary.lcm_rerank`), with its own window and timeout. Proactive recall
+  skips rerank unless `LCM_PROACTIVE_RECALL_RERANK=true`.
 
 ## v1.0.0-rc.1 - 2026-09-03
 

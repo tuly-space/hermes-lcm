@@ -5930,9 +5930,11 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
         config = self._config
         if not getattr(config, "proactive_recall_enabled", False):
             return None
-        # Injection is an embedding-query feature: silently inert when embeddings
-        # are disabled/unwarmed (no provider to embed the newest message).
-        if not getattr(config, "embeddings_enabled", False):
+        # Injection is a retrieval-by-meaning feature: silently inert when neither
+        # local embeddings nor an external retrieval service is configured.
+        if not getattr(config, "embeddings_enabled", False) and not str(
+            getattr(config, "recall_service_socket", "") or ""
+        ).strip():
             return None
 
         query = self._newest_user_message_text(tail_messages)
@@ -5959,6 +5961,7 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
                 },
                 engine=self,
                 provider_override=provider_override,
+                rerank_allowed=bool(getattr(config, "proactive_recall_rerank", False)),
             )
             payload = json.loads(raw)
         except Exception:  # noqa: BLE001 - never let recall break assembly

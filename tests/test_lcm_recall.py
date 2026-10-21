@@ -1119,17 +1119,18 @@ def test_summary_source_expansion_refuses_an_expired_deadline(recall_engine):
 
 
 def test_recall_arm_weights_default_and_env_lenient(monkeypatch, tmp_path):
-    """B2: recall_arm_weights default to fts=0.5,summary=1,chunk=1 and the env
+    """B2: recall_arm_weights default to fts=0.5,summary=1,chunk=1,service=1 and the env
     override parses leniently -- unknown arms, malformed pairs, and non-numeric
     weights are dropped while unspecified arms keep their default."""
     assert LCMConfig(database_path=str(tmp_path / "d.db")).recall_arm_weights == {
         "fts": 0.5,
         "summary": 1.0,
         "chunk": 1.0,
+        "service": 1.0,
     }
     monkeypatch.setenv("LCM_RECALL_ARM_WEIGHTS", "fts=0.7, chunk=0.9 ,bogus=1,summary=x,,junk")
     cfg = LCMConfig.from_env()
-    assert cfg.recall_arm_weights == {"fts": 0.7, "summary": 1.0, "chunk": 0.9}
+    assert cfg.recall_arm_weights == {"fts": 0.7, "summary": 1.0, "chunk": 0.9, "service": 1.0}
 
 
 def test_recall_echoes_arm_weights_in_provenance(recall_engine, monkeypatch):
@@ -1409,7 +1410,7 @@ def test_parse_arm_weights_rejects_negative_keeps_default(monkeypatch, caplog):
     with caplog.at_level(_logging.WARNING, logger="hermes_lcm.config"):
         cfg = LCMConfig.from_env()
     # fts falls back to its 0.5 default (negative dropped); chunk=0 is legal.
-    assert cfg.recall_arm_weights == {"fts": 0.5, "summary": 1.0, "chunk": 0.0}
+    assert cfg.recall_arm_weights == {"fts": 0.5, "summary": 1.0, "chunk": 0.0, "service": 1.0}
     assert any("negative weight" in rec.getMessage() for rec in caplog.records)
 
 

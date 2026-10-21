@@ -230,14 +230,62 @@ environment variables:
 | `LCM_EMBEDDING_STORE_DIM` | `0` | Optional Matryoshka truncation dimension for newly-registered profiles (`0` = full profile dim); truncated vectors are renormalized and are also a distinct profile identity |
 | `LCM_EMBEDDING_BINARY_PRESCREEN` | `false` | Write the sign-bit prescreen for float32 identities too (int8 identities always write it), unlocking the full-corpus two-stage KNN; flipping it on an already-populated identity mints a new, distinct identity rather than mutating the existing one |
 | `LCM_KNN_PRESCREEN_MULTIPLIER` | `4` | Stage-1 prescreen breadth for two-stage KNN: `M = multiplier × k` lowest-Hamming-distance survivors are exact-rescored |
-| `LCM_PROACTIVE_RECALL_ENABLED` | `false` | Opt in to proactive memory injection: at assembly, embed the newest user message and inject one budget-capped "relevant memories" block (needs `LCM_EMBEDDINGS_ENABLED`). Default-off keeps assembly byte-identical |
+| `LCM_PROACTIVE_RECALL_ENABLED` | `false` | Opt in to proactive memory injection: at assembly, embed the newest user message and inject one budget-capped "relevant memories" block (needs `LCM_EMBEDDINGS_ENABLED` or `LCM_RECALL_SERVICE_SOCKET`). Default-off keeps assembly byte-identical |
 | `LCM_PROACTIVE_RECALL_MIN_SCORE` | `0.01` | Relevance floor for an injected memory. RRF-scale by default (a top-of-arm hit is ~0.016); with `LCM_RERANK_ENABLED` the score is a `[0,1]` cross-encoder relevance, so raise this (e.g. `0.3`) for a strict semantic gate |
 | `LCM_PROACTIVE_RECALL_BUDGET_TOKENS` | `500` | Hard token budget for the single injected block (1-3 items) |
+| `LCM_PROACTIVE_RECALL_RERANK` | `false` | Also apply the `lcm_recall` rerank stage to proactive injection. Off by default because it adds one reranker call to every user turn |
+| `LCM_RECALL_SERVICE_SOCKET` | empty | Unix socket of a local retrieval service that keeps a derived hybrid index of this database (see [External retrieval service](#external-retrieval-service)). Set it to add the `service` arm to `lcm_recall` and proactive injection; empty disables the arm |
+| `LCM_RECALL_SERVICE_TIMEOUT_S` | `3.0` | Budget for one service request (also bounded by `LCM_RECALL_QUERY_TIMEOUT_S`); a slow or absent service skips the arm and is reported in `degraded_reason` |
+| `LCM_RERANK_ENABLED` | `false` | Turn on the `lcm_recall` rerank stage (a rank reorder of the top window after fusion and the scope/recency prior) |
+| `LCM_RERANK_PROVIDER` | `voyage` | `voyage` (rerank-2.5-lite through the voyage embedding provider) or `llm` (the Hermes auxiliary client, task `lcm_rerank`). For `llm`, choose the model in `config.yaml` under `auxiliary.lcm_rerank.provider` / `auxiliary.lcm_rerank.model`, so it changes without a code change |
+| `LCM_RERANK_WINDOW` | `0` | Candidates the reranker sees; `0` = `min(50, limit × 4)`. Keep it small (about 20) for `llm` |
+| `LCM_RERANK_TIMEOUT_S` | `20` | Own budget for the `llm` rerank call; on timeout or any error the fused order is kept |
 | `LCM_PROACTIVE_RECALL_PROVIDER` | empty | Embedding-provider override for the injection query only (e.g. keep a local `fastembed` provider offline even when search uses `voyage`). Empty reuses the main provider. The override provider must have embedded the corpus for its arms to return hits |
 | `LCM_DOCTOR_CLEAN_APPLY_ENABLED` | `false` | Permit destructive `/lcm doctor clean apply` in trusted operator contexts |
 | `LCM_EMPTY_LIFECYCLE_GC_ENABLED` | `true` | Master toggle for automatic pruning of lifecycle rows for sessions that never ingested any messages or summary nodes |
 | `LCM_EMPTY_LIFECYCLE_GC_THRESHOLD` | `200` | Number of lifecycle rows at which the GC pass fires (default 200 so fresh installs skip the work) |
 | `LCM_EMPTY_LIFECYCLE_GC_MAX_AGE_HOURS` | `24` | Automatic GC only deletes empty lifecycle rows at least this old; set `0` only in trusted/test environments that intentionally want immediate empty-row pruning |
+
+### External retrieval service
+
+`lcm_recall` can take candidates from a local retrieval service that runs in
+its own process (for example a systemd service with memory and CPU limits), so
+embedding models and index building never run inside the gateway. The service
+keeps a derived index of this database and is never authoritative:
+
+- Request: `GET /lcm_search?db=<absolute lcm.db path>&q=<query>&limit=<n>` on
+  the Unix socket in `LCM_RECALL_SERVICE_SOCKET`. Queries longer than 2000
+  characters are cut.
+- Reply: `{"hits": [{"store_id", "char_start", "char_end", "score", ...}],
+  "ready": bool, "pending": int|null, "model": str}`, best first.
+- LCM hydrates every hit from its own `messages` table on a read-only
+  connection. A hit whose row is gone or whose span falls outside the row is
+  dropped, so the service cannot inject content. Hits are ordinary
+  `message_excerpt` hits with a verbatim `chunk_span`, so `answer_ready`
+  references verify against the row as usual.
+- The `service` arm fuses with the other arms by RRF (weight `service` in
+  `LCM_RECALL_ARM_WEIGHTS`, default `1.0`). `ready=false` marks the coverage
+  `partial` while the service builds its index.
+- Down, slow, or malformed replies skip the arm; the FTS arm still answers.
+
+A typical setup for a host with a CJK-aware hybrid service and an LLM
+reranker:
+
+```bash
+LCM_RECALL_SERVICE_SOCKET=/path/to/embed.sock
+LCM_RERANK_ENABLED=true
+LCM_RERANK_PROVIDER=llm
+LCM_RERANK_WINDOW=20
+```
+
+```yaml
+# config.yaml
+auxiliary:
+  lcm_rerank:
+    provider: openai-codex
+    model: gpt-6-luna
+    timeout: 20
+```
 
 ### Evidence and adaptive retrieval (0.21 RC)
 
