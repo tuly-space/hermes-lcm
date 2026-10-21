@@ -385,6 +385,7 @@ ENV_FIELD_SPECS: tuple[_EnvFieldSpec, ...] = (
     _EnvFieldSpec("rerank_provider", "LCM_RERANK_PROVIDER", str),
     _EnvFieldSpec("rerank_window", "LCM_RERANK_WINDOW", int),
     _EnvFieldSpec("rerank_timeout_s", "LCM_RERANK_TIMEOUT_S", float),
+    _EnvFieldSpec("typesafe_model", "LCM_TYPESAFE_MODEL", str),
     _EnvFieldSpec("proactive_recall_rerank", "LCM_PROACTIVE_RECALL_RERANK", bool),
     _EnvFieldSpec("recall_service_socket", "LCM_RECALL_SERVICE_SOCKET", str),
     _EnvFieldSpec("recall_service_timeout_s", "LCM_RECALL_SERVICE_TIMEOUT_S", float),
@@ -629,14 +630,18 @@ class LCMConfig:
     # rerank is one extra billable API call the operator opts into.
     rerank_enabled: bool = False
     # Which reranker reorders the window: "voyage" (rerank-2.5-lite through the
-    # voyage embedding provider) or "llm" (the Hermes auxiliary client, task
+    # voyage embedding provider), "llm" (the Hermes auxiliary client, task
     # "lcm_rerank": choose the model with auxiliary.lcm_rerank.provider/model in
-    # config.yaml, so the reranker changes without a code change).
+    # config.yaml, so the reranker changes without a code change), or
+    # "typesafe" (TypeSafe Jev, one Noul per candidate; key TYPESAFE_API_KEY).
     rerank_provider: str = "voyage"
+    # TypeSafe model for rerank_provider="typesafe" (empty = jev-1.14.0). A
+    # versioned ID keeps the ranking stable when TypeSafe moves its aliases.
+    typesafe_model: str = ""
     # Candidates the reranker sees (0 = min(50, limit * 4)). An LLM reranker reads
     # every snippet, so keep this small for it.
     rerank_window: int = 0
-    # Own budget for the LLM rerank call, separate from recall_query_timeout_s; a
+    # Own budget for the llm/typesafe rerank call, separate from recall_query_timeout_s; a
     # timeout keeps the fused order.
     rerank_timeout_s: float = 20.0
     # Rerank proactive recall too. Off by default: it would add one model call to

@@ -1,4 +1,4 @@
-"""lcm_recall's external retrieval-service arm and the LLM reranker.
+"""lcm_recall's external retrieval-service arm and the LLM/TypeSafe rerankers.
 
 A fake service on a real Unix socket returns canned (store_id, span) candidates;
 LCM must hydrate them from its own database, drop anything the row does not
@@ -279,6 +279,38 @@ def test_llm_rerank_failure_keeps_fused_order(engine, service, monkeypatch):
     monkeypatch.setattr(lcm_tools, "_llm_rerank", boom)
     payload = _recall(engine, "zzzz creator payouts", scope_bias=0.0)
     assert payload["provenance"]["rerank"].startswith("skipped")
+    assert [h["store_id"] for h in payload["hits"]][:2] == [a, b]
+
+
+def test_typesafe_rerank_reorders_with_the_configured_model(engine, service, monkeypatch):
+    a, b = _two_service_hits(engine, service)
+    engine._config.rerank_enabled = True
+    engine._config.rerank_provider = "typesafe"
+    engine._config.typesafe_model = "jev-1.13.0"
+    import hermes_lcm.typesafe_rerank as ts
+
+    seen = []
+
+    def fake_rerank(query, documents, *, model, timeout):
+        seen.append((query, documents, model, timeout))
+        return [1, 0]
+
+    monkeypatch.setattr(ts, "rerank", fake_rerank)
+    payload = _recall(engine, "zzzz creator payouts", scope_bias=0.0)
+    assert payload["provenance"]["rerank"] == "applied"
+    assert [h["store_id"] for h in payload["hits"]][:2] == [b, a]
+    query, documents, model, timeout = seen[0]
+    assert model == "jev-1.13.0" and timeout == engine._config.rerank_timeout_s
+    assert any("alpha note" in d for d in documents) and any("beta note" in d for d in documents)
+
+
+def test_typesafe_rerank_without_key_keeps_fused_order(engine, service, monkeypatch):
+    a, b = _two_service_hits(engine, service)
+    engine._config.rerank_enabled = True
+    engine._config.rerank_provider = "typesafe"
+    monkeypatch.setenv("TYPESAFE_API_KEY", "")
+    payload = _recall(engine, "zzzz creator payouts", scope_bias=0.0)
+    assert payload["provenance"]["rerank"] == "skipped: TYPESAFE_API_KEY is not set"
     assert [h["store_id"] for h in payload["hits"]][:2] == [a, b]
 
 

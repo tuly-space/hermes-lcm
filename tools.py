@@ -4671,17 +4671,29 @@ def _lcm_recall_rerank(
     if configured_window > 0:
         window = configured_window
     rerank_provider = str(getattr(config, "rerank_provider", "voyage") or "voyage").strip().lower()
-    if rerank_provider == "llm":
+    if rerank_provider in ("llm", "typesafe"):
         head = ordered[:window]
         if not head:
             return ordered, "skipped: no candidates to rerank"
         documents = [str(entry["hit"].get("snippet") or "") for entry in head]
         budget = max(0.5, float(getattr(config, "rerank_timeout_s", 20.0) or 20.0))
+        if rerank_provider == "typesafe":
+            from . import typesafe_rerank
+
+            model = str(getattr(config, "typesafe_model", "") or "") or typesafe_rerank.DEFAULT_MODEL
+
+            def run() -> list[int] | None:
+                return typesafe_rerank.rerank(query, documents, model=model, timeout=budget)
+        else:
+
+            def run() -> list[int] | None:
+                return _llm_rerank(query, documents, timeout=budget)
+
         try:
             order = _run_within_deadline(
-                lambda: _llm_rerank(query, documents, timeout=budget),
+                run,
                 remaining_s=budget,
-                name="lcm-recall-llm-rerank",
+                name=f"lcm-recall-{rerank_provider}-rerank",
             )
         except Exception as exc:  # noqa: BLE001 - any failure => keep the fused order
             return ordered, f"skipped: {exc}"

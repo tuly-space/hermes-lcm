@@ -14,6 +14,10 @@ This repo also publishes GitHub Releases. This file is the repo-root release sur
   (`LCM_RERANK_PROVIDER=llm`, task `lcm_rerank`, model chosen in
   `auxiliary.lcm_rerank`), with its own window and timeout. Proactive recall
   skips rerank unless `LCM_PROACTIVE_RECALL_RERANK=true`.
+- The rerank stage can use TypeSafe Jev (`LCM_RERANK_PROVIDER=typesafe`,
+  key `TYPESAFE_API_KEY`, model `LCM_TYPESAFE_MODEL`, default `jev-1.14.0`):
+  one request, one yes/no question per candidate, about 0.3 s. Search
+  narration (search requests, "nothing found" reports) ranks last.
 
 ## v1.0.0-rc.1 - 2026-09-03
 

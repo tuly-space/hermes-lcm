@@ -237,9 +237,10 @@ environment variables:
 | `LCM_RECALL_SERVICE_SOCKET` | empty | Unix socket of a local retrieval service that keeps a derived hybrid index of this database (see [External retrieval service](#external-retrieval-service)). Set it to add the `service` arm to `lcm_recall` and proactive injection; empty disables the arm |
 | `LCM_RECALL_SERVICE_TIMEOUT_S` | `3.0` | Budget for one service request (also bounded by `LCM_RECALL_QUERY_TIMEOUT_S`); a slow or absent service skips the arm and is reported in `degraded_reason` |
 | `LCM_RERANK_ENABLED` | `false` | Turn on the `lcm_recall` rerank stage (a rank reorder of the top window after fusion and the scope/recency prior) |
-| `LCM_RERANK_PROVIDER` | `voyage` | `voyage` (rerank-2.5-lite through the voyage embedding provider) or `llm` (the Hermes auxiliary client, task `lcm_rerank`). For `llm`, choose the model in `config.yaml` under `auxiliary.lcm_rerank.provider` / `auxiliary.lcm_rerank.model`, so it changes without a code change |
-| `LCM_RERANK_WINDOW` | `0` | Candidates the reranker sees; `0` = `min(50, limit × 4)`. Keep it small (about 20) for `llm` |
-| `LCM_RERANK_TIMEOUT_S` | `20` | Own budget for the `llm` rerank call; on timeout or any error the fused order is kept |
+| `LCM_RERANK_PROVIDER` | `voyage` | `voyage` (rerank-2.5-lite through the voyage embedding provider), `llm` (the Hermes auxiliary client, task `lcm_rerank`), or `typesafe` (TypeSafe Jev, see [TypeSafe rerank](#typesafe-rerank)). For `llm`, choose the model in `config.yaml` under `auxiliary.lcm_rerank.provider` / `auxiliary.lcm_rerank.model`, so it changes without a code change |
+| `LCM_TYPESAFE_MODEL` | empty | TypeSafe model for `LCM_RERANK_PROVIDER=typesafe`; empty = `jev-1.14.0`. Use a versioned ID: the aliases `jev-latest` / `jev-preview` move when TypeSafe ships a release |
+| `LCM_RERANK_WINDOW` | `0` | Candidates the reranker sees; `0` = `min(50, limit × 4)`. Keep it small (about 20) for `llm` and `typesafe` |
+| `LCM_RERANK_TIMEOUT_S` | `20` | Own budget for the `llm` or `typesafe` rerank call; on timeout or any error the fused order is kept |
 | `LCM_PROACTIVE_RECALL_PROVIDER` | empty | Embedding-provider override for the injection query only (e.g. keep a local `fastembed` provider offline even when search uses `voyage`). Empty reuses the main provider. The override provider must have embedded the corpus for its arms to return hits |
 | `LCM_DOCTOR_CLEAN_APPLY_ENABLED` | `false` | Permit destructive `/lcm doctor clean apply` in trusted operator contexts |
 | `LCM_EMPTY_LIFECYCLE_GC_ENABLED` | `true` | Master toggle for automatic pruning of lifecycle rows for sessions that never ingested any messages or summary nodes |
@@ -285,6 +286,36 @@ auxiliary:
     provider: openai-codex
     model: gpt-6-luna
     timeout: 20
+```
+
+### TypeSafe rerank
+
+`LCM_RERANK_PROVIDER=typesafe` reranks with [TypeSafe](https://docs.typesafe.ai/introduction)
+Jev, a model that answers typed questions instead of generating text. LCM sends
+ONE `POST https://api.typesafe.ai/v1/systemone` request per recall: the query is
+the `state`, and each candidate is one Noul (yes/no) question, "does this
+excerpt come from the discussion the user is looking for?". Candidates are
+sorted by the returned probability.
+
+- The question's criteria count substantive content (facts, findings,
+  decisions, the question that started a discussion) and reject text that only
+  talks about looking for the topic (search requests, search steps, "nothing
+  found" reports). Without that rule, a short "search for X again" message
+  scores highest, because it repeats the query.
+- The key is `TYPESAFE_API_KEY` in the profile `.env`. Without a key, or on any
+  HTTP or reply error, the fused order is kept and the provenance says
+  `skipped: <reason>`.
+- A call takes about 0.3 s for 20 candidates and bills input tokens only, so
+  `LCM_PROACTIVE_RECALL_RERANK=true` is affordable with this provider.
+- TypeSafe documents that English is its strongest language; test CJK-heavy
+  memory on your own queries before relying on it.
+- Candidate excerpts leave the host. Check TypeSafe's data handling terms.
+
+```bash
+LCM_RERANK_ENABLED=true
+LCM_RERANK_PROVIDER=typesafe
+LCM_RERANK_WINDOW=20
+TYPESAFE_API_KEY=...
 ```
 
 ### Evidence and adaptive retrieval (0.21 RC)
