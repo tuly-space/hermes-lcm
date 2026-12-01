@@ -1619,10 +1619,11 @@ class TestEscalationStripReasoning:
             assert envelope["operation"] == "lcm_summary_l1"
             bounded_source = envelope["sources"][0]
             original_source = adversarial + "\n\n---\n\n" + second_summary
-            assert bounded_source["content"].startswith(adversarial[:12])
-            assert bounded_source["content"].endswith(second_summary[-16:])
-            assert bounded_source["content_truncated"] is True
-            assert bounded_source["original_content_chars"] == len(original_source)
+            # The separator and the JSON escapes make the serialized source larger than the
+            # node token counts. The source still reaches the model whole: its middle (the
+            # end of the first summary and the start of the second) must not be removed.
+            assert bounded_source["content"] == original_source
+            assert "content_truncated" not in bounded_source
             assert session_id not in messages[1]["content"]
             assert bounded_source["provenance"] == {
                 "source_type": "summary_nodes",

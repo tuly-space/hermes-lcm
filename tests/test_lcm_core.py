@@ -285,9 +285,12 @@ class TestProviderPrefixedAuxiliaryCalls:
         self,
         monkeypatch,
     ):
-        from hermes_lcm.escalation import summarize_with_escalation
+        from hermes_lcm.escalation import (
+            _serialized_source_token_budget,
+            summarize_with_escalation,
+        )
 
-        source = ('quote=" slash=\\ tab=\t newline=\n control=\x01\n' * 1500)
+        source = ('quote=" slash=\\ tab=\t newline=\n control=\x01\x02\x03\x04\x05\x06\n' * 1500)
         source_tokens = count_tokens(source)
         calls = []
 
@@ -319,12 +322,62 @@ class TestProviderPrefixedAuxiliaryCalls:
                 ensure_ascii=False,
                 separators=(",", ":"),
             )
+            # The serialized source may pass the planned source tokens only by the bounded
+            # allowance for labels and JSON escapes; this source inflates far beyond it.
+            assert _serialized_source_token_budget(source_tokens) == source_tokens + source_tokens // 4
             assert count_messages_tokens(messages) <= (
+                count_messages_tokens(baseline_messages)
+                + _serialized_source_token_budget(source_tokens)
+            )
+            assert count_messages_tokens(messages) > (
                 count_messages_tokens(baseline_messages) + source_tokens
             )
             assert bounded_source["content"] != source
             assert bounded_source["content_truncated"] is True
             assert bounded_source["original_content_chars"] == len(source)
+
+    def test_summary_sends_an_ordinary_multiline_source_whole(self, monkeypatch):
+        """Labels and escaped newlines must not remove the middle of an ordinary source.
+
+        Regression: the budget was the message token count, the serialized text was a few
+        percent larger, and the lines in the middle never reached the summary model.
+        """
+        from hermes_lcm.escalation import summarize_with_escalation
+
+        chunk = []
+        for segment in range(26):
+            first = segment * 40 + 1
+            chunk.append({"role": "user", "content": f"[chat · from #{first}]"})
+            chunk.append({
+                "role": "assistant",
+                "content": "  \n".join(
+                    f"#{line} ← member{line % 5}: 进度同步一下，第 {line} 条，\"quoted\" value"
+                    for line in range(first, first + 40)
+                ),
+            })
+        source = "\n\n".join(f"[{m['role'].upper()}]: {m['content']}" for m in chunk)
+        source_tokens = count_messages_tokens(chunk)
+        serialized_tokens = count_tokens(json.dumps(source, ensure_ascii=False))
+        assert source_tokens < serialized_tokens, "the fixture must exceed the planned tokens"
+        calls = []
+
+        def fake_call_llm(**kwargs):
+            calls.append(kwargs)
+            return self._fake_response("Grounded compact summary.")
+
+        self._install_fake_auxiliary_client(monkeypatch, fake_call_llm)
+
+        summary, level = summarize_with_escalation(
+            source,
+            source_tokens=source_tokens,
+            token_budget=2000,
+        )
+
+        assert (summary, level) == ("Grounded compact summary.", 1)
+        sent_source = json.loads(calls[0]["messages"][1]["content"])["sources"][0]
+        assert sent_source["content"] == source
+        assert "content_truncated" not in sent_source
+        assert "#520 ← member0" in sent_source["content"]
 
     def test_summary_call_keeps_unresolved_direct_slug_model_only(self, monkeypatch):
         from hermes_lcm.escalation import _call_llm_for_summary

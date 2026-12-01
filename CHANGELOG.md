@@ -4,6 +4,20 @@ This repo also publishes GitHub Releases. This file is the repo-root release sur
 
 ## Unreleased
 
+- Fix: a manual `/compress` (or gateway hygiene) on a session that has no LCM
+  rows yet is compacted by LCM. Hermes core runs these on a temporary agent
+  with `enabled_toolsets=["memory"]`; LCM read that toolset as an auxiliary
+  agent at the first write, bypassed the session, and core's built-in
+  compressor wrote the summary. The agent is now recognized by the
+  `gateway_hygiene` platform that core stamps on it. This affects sessions
+  that hold only plugin-written rows (bridged chats) and sessions older than
+  the LCM install.
+- Fix: the summary model receives the whole source of a summary. The budget
+  for the serialized source was the message token count, but the sent text
+  also has role labels and JSON escapes, so the middle of ordinary multi-line
+  sources was removed before the model call (leaf summaries and
+  condensation). The serialized source may now exceed the planned tokens by
+  25 %; a source that escaping inflates beyond that is still reduced.
 - `lcm_recall` can fuse a fourth `service` arm from a local retrieval service
   (`LCM_RECALL_SERVICE_SOCKET`): the service proposes `(store_id, span)`
   candidates from its own derived index, and LCM hydrates them from its own

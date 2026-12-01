@@ -596,6 +596,25 @@ def _deterministic_truncate(text: str, max_tokens: int) -> str:
     return best
 
 
+# Share of the planned source tokens that the serialized source may add before it is reduced.
+_SERIALIZATION_ALLOWANCE_RATIO = 0.25
+
+
+def _serialized_source_token_budget(source_tokens: int) -> int:
+    """Token budget for the source inside the serialized summary prompt.
+
+    ``source_tokens`` is the engine's count of the messages. The text that is sent is larger:
+    it has a role label per message, and JSON escapes every newline and quote. With the budget
+    equal to ``source_tokens`` the prompt boundary removed the middle of ordinary multi-line
+    sources, so the summary model never read that part (measured on 948 stored leaf sources:
+    26 % were larger than their message count, by at most 21 %). The allowance lets such a
+    source pass whole. A source that escaping inflates beyond the allowance (control
+    characters, dense quoting) is still reduced, so the prompt stays bounded.
+    """
+    planned = max(0, int(source_tokens))
+    return planned + int(planned * _SERIALIZATION_ALLOWANCE_RATIO)
+
+
 def summarize_with_escalation(
     text: str,
     source_tokens: int,
@@ -625,7 +644,7 @@ def summarize_with_escalation(
         focus_topic=focus_topic,
         custom_instructions=custom_instructions,
         source_provenance=source_provenance,
-        source_content_token_budget=source_tokens,
+        source_content_token_budget=_serialized_source_token_budget(source_tokens),
     )
     l1_result = _invoke_summary_llm_chain(
         l1_prompt,
@@ -651,7 +670,7 @@ def summarize_with_escalation(
         custom_instructions=custom_instructions,
         source_provenance=source_provenance,
         source_depth=depth,
-        source_content_token_budget=source_tokens,
+        source_content_token_budget=_serialized_source_token_budget(source_tokens),
     )
     l2_result = _invoke_summary_llm_chain(
         l2_prompt,
