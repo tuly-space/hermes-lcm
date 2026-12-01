@@ -24,6 +24,10 @@ from typing import Any, Dict
 
 logger = logging.getLogger(__name__)
 
+# ``platform`` that Hermes core stamps on the temporary agent of a manual ``/compress`` and of
+# gateway hygiene (``gateway.run._GATEWAY_HYGIENE_PLATFORM``).
+_HOST_COMPRESSION_PLATFORM = "gateway_hygiene"
+
 
 # --- Explicit subagent lineage (WS5.7) --------------------------------------
 #
@@ -482,6 +486,20 @@ class AuxiliarySessionMixin:
             self._auxiliary_handoff_parent_session_ids.pop(session_id, None)
         self._clear_thread_context_stateless(session_id)
 
+    @staticmethod
+    def _caller_is_host_compression_agent(caller_self: Any) -> bool:
+        """True for the agent that the host builds to compact a foreground session.
+
+        Hermes core runs a manual ``/compress`` and gateway hygiene on a temporary agent with
+        ``enabled_toolsets=["memory"]`` and stamps it ``platform = "gateway_hygiene"``. That agent
+        compacts the session it is bound to, so its reduced toolset is not evidence of an
+        auxiliary (background-review) agent. Without this exception a session that has no LCM
+        rows yet (for example one that only holds rows written by a plugin) is reclassified as
+        auxiliary at the first write, LCM bypasses it, and the host's built-in compressor writes
+        the summary. The explicit auxiliary markers are checked before this and still apply.
+        """
+        return str(getattr(caller_self, "platform", "") or "") == _HOST_COMPRESSION_PLATFORM
+
     def _caller_is_auxiliary_agent_frame(self, caller_self: Any) -> bool:
         if caller_self is None:
             return False
@@ -502,7 +520,7 @@ class AuxiliarySessionMixin:
         if log_prefix.startswith("[subagent-"):
             return True
         enabled_toolsets = getattr(caller_self, "enabled_toolsets", None)
-        if enabled_toolsets is not None:
+        if enabled_toolsets is not None and not self._caller_is_host_compression_agent(caller_self):
             try:
                 toolsets = {str(toolset) for toolset in enabled_toolsets}
             except TypeError:

@@ -684,3 +684,96 @@ def test_first_ingest_recheck_does_not_poison_session_reset_foreground(tmp_path)
         assert not engine._thread_context_has_auxiliary_session("foreground-b")
     finally:
         engine.shutdown()
+
+
+class _HostCompressionAgent(_FakeAgent):
+    """The agent that Hermes core builds for a manual ``/compress`` and for gateway hygiene.
+
+    Core gives it ``enabled_toolsets=["memory"]`` and stamps ``platform = "gateway_hygiene"``
+    (gateway/slash_commands_session.py, gateway/run_turn.py). It compacts the foreground
+    session itself; it is not a helper of another session.
+    """
+
+    def __init__(self, engine: LCMEngine, session_id: str, platform: str = "gateway_hygiene"):
+        super().__init__(engine, session_id)
+        self.enabled_toolsets = ["memory"]
+        self.platform = platform
+
+    def compress_history(self, history):
+        return self.engine.compress(history)
+
+
+_PLUGIN_WRITTEN_HISTORY = [
+    {"role": "user", "content": "[bridge header: chat lines from #1]"},
+    {"role": "assistant", "content": "#1 Alice: the launch date is December 9\n#2 Bob: noted"},
+    {"role": "user", "content": "[bridge header: chat lines from #3]"},
+    {"role": "assistant", "content": "#3 Alice: the budget cap is 4200 dollars per month"},
+]
+
+
+def test_host_compression_agent_on_a_session_without_rows_is_foreground(tmp_path):
+    """A session that only holds plugin-written rows has no LCM rows before its first ``/compress``.
+
+    The first write then comes from core's compression agent. Its ``["memory"]`` toolset must not
+    make LCM classify the session as auxiliary: LCM would bypass the session and core's built-in
+    compressor would write the summary.
+    """
+    engine = _engine(tmp_path)
+    agent = _HostCompressionAgent(engine, "bridged-session")
+
+    try:
+        agent.start_session()
+        assert engine._store.get_session_count("bridged-session") == 0
+
+        agent.compress_history(list(_PLUGIN_WRITTEN_HISTORY))
+
+        assert engine._store.get_session_count("bridged-session") == len(_PLUGIN_WRITTEN_HISTORY)
+        assert not engine._thread_context_has_auxiliary_session("bridged-session")
+        assert engine.current_session_id == "bridged-session"
+        grep = json.loads(lcm_tools.lcm_grep({"query": "budget"}, engine=engine))
+        assert [hit["session_id"] for hit in grep["results"]] == ["bridged-session"]
+    finally:
+        engine.shutdown()
+
+
+def test_host_compression_agent_first_ingest_is_foreground(tmp_path):
+    engine = _engine(tmp_path)
+    agent = _HostCompressionAgent(engine, "bridged-session")
+
+    try:
+        agent.start_session()
+        agent.ingest_history_as_foreground(list(_PLUGIN_WRITTEN_HISTORY))
+
+        assert engine._store.get_session_count("bridged-session") == len(_PLUGIN_WRITTEN_HISTORY)
+        assert not engine._thread_context_has_auxiliary_session("bridged-session")
+    finally:
+        engine.shutdown()
+
+
+def test_memory_only_toolset_without_the_host_compression_platform_stays_auxiliary(tmp_path):
+    """Older cores run the background review with a memory/skills toolset and no explicit marker."""
+    engine = _engine(tmp_path)
+    agent = _HostCompressionAgent(engine, "review-session", platform="cli")
+
+    try:
+        agent.start_session()
+        agent.compress_history(list(_PLUGIN_WRITTEN_HISTORY))
+
+        assert engine._store.get_session_count("review-session") == 0
+        assert engine._thread_context_has_auxiliary_session("review-session")
+    finally:
+        engine.shutdown()
+
+
+def test_explicit_background_review_marker_wins_over_the_host_compression_platform(tmp_path):
+    engine = _engine(tmp_path)
+    agent = _HostCompressionAgent(engine, "review-session")
+
+    try:
+        agent.start_session()
+        agent.compress_history_after_background_marker(list(_PLUGIN_WRITTEN_HISTORY))
+
+        assert engine._store.get_session_count("review-session") == 0
+        assert engine._thread_context_has_auxiliary_session("review-session")
+    finally:
+        engine.shutdown()
